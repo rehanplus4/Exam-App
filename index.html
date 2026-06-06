@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exam App</title>
+
+<style>
+body {
+font-family: 'Segoe UI', sans-serif;
+margin: 0;
+padding: 20px;
+background: linear-gradient(135deg, #667eea, #764ba2);
+text-align: center;
+}
+#home, #form, #scanner {
+background: #fff;
+border-radius: 16px;
+padding: 20px;
+max-width: 400px;
+margin: 20px auto;
+box-shadow: 0 10px 25px rgba(0,0,0,0.15);
+}
+input {
+width: 90%;
+padding: 10px;
+margin: 5px;
+border-radius: 8px;
+border: 1px solid #ccc;
+}
+button {
+width: 90%;
+padding: 10px;
+margin: 8px;
+border: none;
+border-radius: 10px;
+background: #667eea;
+color: white;
+font-weight: bold;
+}
+.hidden { display: none; }
+#total { font-size: 22px; color: #667eea; }
+#reader { border:2px dashed #667eea; border-radius:10px; }
+</style>
+
+<script src="zxing.min.js"></script>
+
+<script src="jspdf.min.js"></script>
+
+</head>
+<body>
+
+<h2 style="color:white;">Practical Exam</h2>
+
+<div id="home">
+<button onclick="manual()">Manual Entry</button>
+<button onclick="scan()">Scan</button>
+</div>
+
+<div id="scanner" class="hidden">
+<div id="reader" style="width:300px;margin:auto;"></div>
+
+<input id="manualRoll" placeholder="Roll (manual)">
+<input id="manualSheet" placeholder="Sheet (manual)">
+
+<button onclick="applyManual()">Use Manual</button> <button onclick="stop()">Done</button>
+
+</div>
+
+<div id="form" class="hidden">
+<input id="roll" placeholder="Roll Number">
+<input id="sheet" placeholder="Sheet Number">
+<input id="notebook" type="number" placeholder="Notebook">
+<input id="viva" type="number" placeholder="Viva">
+<input id="q1" type="number" placeholder="Q1">
+<input id="q2" type="number" placeholder="Q2">
+
+<h3>Total: <span id="total">0</span></h3>
+
+<button onclick="save()">Save</button>
+
+</div>
+
+<button onclick="pdf()">Export PDF</button>
+<button onclick="exportDataFile()">Export backup file</button>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+
+// ===== ELEMENTS =====
+const home = document.getElementById("home");
+const form = document.getElementById("form");
+const scanner = document.getElementById("scanner");
+
+const roll = document.getElementById("roll");
+const sheet = document.getElementById("sheet");
+const notebook = document.getElementById("notebook");
+const viva = document.getElementById("viva");
+const q1 = document.getElementById("q1");
+const q2 = document.getElementById("q2");
+const total = document.getElementById("total");
+
+const readerDiv = document.getElementById("reader");
+
+
+// ===== DATABASE =====
+let db;
+
+const req = indexedDB.open("ExamDB", 1);
+
+req.onupgradeneeded = e => {
+  db = e.target.result;
+  db.createObjectStore("records", { keyPath: "id", autoIncrement: true });
+};
+
+req.onsuccess = e => {
+  db = e.target.result;
+  console.log("DB Ready");
+};
+
+req.onerror = () => {
+  alert("Database error");
+};
+
+
+// ===== NAV =====
+window.manual = function () {
+  home.classList.add("hidden");
+  form.classList.remove("hidden");
+};
+
+
+// ===== TOTAL CALC =====
+document.addEventListener("input", () => {
+  total.innerText =
+    (+notebook.value || 0) +
+    (+viva.value || 0) +
+    (+q1.value || 0) +
+    (+q2.value || 0);
+});
+
+
+// ===== SAVE =====
+window.save = function () {
+
+  if (!db) {
+    alert("DB not ready");
+    return;
+  }
+
+  const tx = db.transaction("records", "readwrite");
+  const store = tx.objectStore("records");
+
+  store.add({
+    roll: roll.value || "",
+    sheet: sheet.value || "",
+    notebook: notebook.value || 0,
+    viva: viva.value || 0,
+    q1: q1.value || 0,
+    q2: q2.value || 0,
+    total: total.innerText || "0",
+    time: new Date().toLocaleString()
+  });
+
+  tx.oncomplete = () => {
+    alert("Saved ✅");
+    clearForm();
+  };
+
+};
+
+
+// ===== CLEAR =====
+function clearForm() {
+  roll.value = "";
+  sheet.value = "";
+  notebook.value = "";
+  viva.value = "";
+  q1.value = "";
+  q2.value = "";
+  total.innerText = "0";
+}
+
+
+// ===== PDF EXPORT =====
+window.pdf = function () {
+
+if (!db) {
+  alert("DB not ready");
+  return;
+}
+
+const { jsPDF } = window.jspdf;
+let doc = new jsPDF();
+
+// ===== TITLE =====
+doc.setFontSize(16);
+doc.text("Practical Exam Marks Report", 14, 15);
+
+doc.setFontSize(10);
+doc.text("Generated: " + new Date().toLocaleString(), 14, 22);
+
+// ===== HEADER =====
+let y = 35;
+
+doc.setFontSize(11);
+
+doc.text("Roll No", 25, y);
+doc.text("Total", 55, y);
+doc.text("Notebook", 80, y);
+doc.text("Viva", 110, y);
+doc.text("Q1", 130, y);
+doc.text("Q2", 150, y);
+doc.text("Sheet No", 170, y);
+
+y += 6;
+
+// line under header
+doc.line(14, y, 200, y);
+
+y += 8;
+
+// ===== DATA =====
+const tx = db.transaction("records", "readonly");
+const store = tx.objectStore("records");
+
+store.getAll().onsuccess = e => {
+
+let data = e.target.result || [];
+
+if (data.length === 0) {
+  alert("No data found");
+  return;
+}
+
+data.forEach((r, i) => {
+
+  // page break
+  if (y > 280) {
+    doc.addPage();
+    y = 20;
+  }
+
+  doc.text(String(r.roll || ""), 25, y);
+  doc.text(String(r.total || 0), 55, y);
+  doc.text(String(r.notebook || 0), 80, y);
+  doc.text(String(r.viva || 0), 110, y);
+  doc.text(String(r.q1 || 0), 130, y);
+  doc.text(String(r.q2 || 0), 150, y);
+  doc.text(String(r.sheet || ""), 170, y);
+
+  y += 8;
+});
+
+doc.save("Exam_Report.pdf");
+
+};
+
+};
+
+  // ===== save backup=====
+  
+  window.exportDataFile = function () {
+
+if (!db) {
+  alert("DB not ready");
+  return;
+}
+
+const tx = db.transaction("records", "readonly");
+const store = tx.objectStore("records");
+
+store.getAll().onsuccess = e => {
+
+  const data = e.target.result || [];
+
+  const fileData = {
+    app: "Exam System",
+    date: new Date().toLocaleString(),
+    totalRecords: data.length,
+    records: data
+  };
+
+  const blob = new Blob(
+    [JSON.stringify(fileData, null, 2)],
+    { type: "application/json" }
+  );
+
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "Exam_Data.json";
+  a.click();
+
+  alert("Data file downloaded ✅");
+
+};
+
+};
+
+// ===== CAMERA SCANNER (FIXED - NO DEVICE ENUMERATION) =====
+let codeReader;
+let scanningMode = "roll";
+let stream = null;
+
+window.scan = async function () {
+
+  home.classList.add("hidden");
+  scanner.classList.remove("hidden");
+
+  readerDiv.innerHTML = "";
+
+  const video = document.createElement("video");
+  video.setAttribute("autoplay", true);
+  video.setAttribute("playsinline", true);
+  video.style.width = "100%";
+
+  readerDiv.appendChild(video);
+
+  try {
+
+    // DIRECT CAMERA ACCESS (NO DEVICE LIST)
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "environment" }
+    });
+
+    video.srcObject = stream;
+
+    codeReader = new ZXing.BrowserMultiFormatReader();
+
+    scanningMode = "roll";
+
+    codeReader.decodeFromVideoDevice(
+      null,
+      video,
+      (result, err) => {
+
+        if (result) {
+
+          const code = result.text;
+
+          if (scanningMode === "roll") {
+
+            roll.value = code;
+            scanningMode = "sheet";
+            alert("Roll scanned ✅ Now scan sheet");
+
+          } else {
+
+            sheet.value = code;
+            alert("Sheet scanned ✅");
+
+            stop();
+            form.classList.remove("hidden");
+
+          }
+
+        }
+
+      }
+    );
+
+  } catch (e) {
+    alert("Camera error:\n" + e.message);
+  }
+
+};
+
+
+// ===== STOP CAMERA =====
+window.stop = function () {
+
+  try {
+
+    if (codeReader) {
+      codeReader.reset();
+    }
+
+    if (stream) {
+      stream.getTracks().forEach(t => t.stop());
+    }
+
+  } catch (e) {}
+
+  scanner.classList.add("hidden");
+
+};
+
+}); // END DOM
+
+</script>
+
+</body>
+</html>
